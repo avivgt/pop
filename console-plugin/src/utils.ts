@@ -130,6 +130,66 @@ export function formatTimestamp(ts: string | undefined): string {
 
 import { ManagedClusterClaim } from './types';
 
+/** Minimal PVC shape used to pick a backup volume without copy-pasting the name. */
+export interface PvcLike {
+  metadata?: { name?: string };
+  spec?: { resources?: { requests?: { storage?: string } } };
+  status?: { phase?: string; capacity?: { storage?: string } };
+}
+
+export function boundPvcNames(pvcs: PvcLike[] | undefined): string[] {
+  return (pvcs || [])
+    .filter((p) => p.status?.phase === 'Bound' && p.metadata?.name)
+    .map((p) => p.metadata!.name as string)
+    .sort();
+}
+
+/** Prefer the ClusterLifecycleConfig backup PVC when it is Bound; otherwise the first Bound PVC. */
+export function pickDefaultPvcName(boundNames: string[], configuredName?: string): string {
+  if (configuredName && boundNames.includes(configuredName)) {
+    return configuredName;
+  }
+  return boundNames[0] || '';
+}
+
+/** Sentinel for a PVC name that lives on the selected clusters, not necessarily this hub. */
+export const EXTERNAL_PVC_VALUE = '__external__';
+
+export function pickDefaultPvcSelection(
+  boundNames: string[],
+  configuredName?: string,
+): { selection: string; externalName: string } {
+  const local = pickDefaultPvcName(boundNames, configuredName);
+  if (local) {
+    return { selection: local, externalName: '' };
+  }
+  if (configuredName) {
+    return { selection: EXTERNAL_PVC_VALUE, externalName: configuredName };
+  }
+  return { selection: EXTERNAL_PVC_VALUE, externalName: '' };
+}
+
+export function resolveSelectedPvcName(selection: string, externalName: string): string {
+  if (selection === EXTERNAL_PVC_VALUE) {
+    return externalName.trim();
+  }
+  return selection;
+}
+
+export function pvcSelectLabel(pvc: PvcLike, configuredName?: string): string {
+  const name = pvc.metadata?.name || '';
+  const phase = pvc.status?.phase || 'Unknown';
+  const size = pvc.status?.capacity?.storage || pvc.spec?.resources?.requests?.storage;
+  const parts = [name, phase];
+  if (size) {
+    parts.push(size);
+  }
+  if (configuredName && name === configuredName) {
+    parts.push('cluster backup');
+  }
+  return parts.join(' · ');
+}
+
 /**
  * Extracts a ClusterClaim value by name from a list of claims.
  */

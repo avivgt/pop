@@ -173,9 +173,9 @@ func (r *FleetShutdownReconciler) clusterPhase(ctx context.Context, fsName, clus
 	mw := &workv1.ManifestWork{}
 	key := client.ObjectKey{Name: manifestWorkName(fsName), Namespace: clusterName}
 	if err := r.Get(ctx, key, mw); err != nil {
-		return "", "pending: ManifestWork not found", ""
+		return clusterStatusFromManifestWork(nil, err)
 	}
-	return phaseFromFeedback(mw), feedbackString(mw, "message"), backupRefFromFeedback(mw)
+	return clusterStatusFromManifestWork(mw, nil)
 }
 
 // cleanupManifestWorks deletes the fanned-out ManifestWorks once terminal.

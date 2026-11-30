@@ -261,7 +261,7 @@ BACKUP_DIR="/backup/${TIMESTAMP}"
 
 PVC_CAPACITY=$(df -B1 /backup | tail -1 | awk '{print $2}')
 USABLE=$((PVC_CAPACITY * 80 / 100))
-BACKUP_COUNT=$(ls -1d /backup/2* 2>/dev/null | wc -l)
+BACKUP_COUNT=$(find /backup -mindepth 1 -maxdepth 1 -type d -name '2*' 2>/dev/null | wc -l)
 
 EFFECTIVE_MAX=${MAX_BACKUPS}
 if [ "${BACKUP_COUNT}" -gt 0 ]; then

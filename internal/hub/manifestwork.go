@@ -105,3 +105,34 @@ func phaseFromFeedback(mw *workv1.ManifestWork) string {
 func backupRefFromFeedback(mw *workv1.ManifestWork) string {
 	return feedbackString(mw, "backupRef")
 }
+
+// clusterStatusFromManifestWork maps a ManifestWork (or a Get error) to the
+// FleetClusterStatus fields. Spoke JSONPaths feedback wins when present;
+// otherwise the hub reports why the ManifestWork has not produced a phase.
+func clusterStatusFromManifestWork(mw *workv1.ManifestWork, err error) (phase, message, backupRef string) {
+	if err != nil {
+		return "", "pending: ManifestWork not found", ""
+	}
+	phase = phaseFromFeedback(mw)
+	message = feedbackString(mw, "message")
+	backupRef = backupRefFromFeedback(mw)
+	if phase == "" && message == "" {
+		message = manifestWorkPendingMessage(mw)
+	}
+	return phase, message, backupRef
+}
+
+func manifestWorkPendingMessage(mw *workv1.ManifestWork) string {
+	for _, c := range mw.Status.Conditions {
+		if c.Type == workv1.WorkApplied && c.Status != metav1.ConditionTrue {
+			if c.Message != "" {
+				return "pending: ManifestWork not applied: " + c.Message
+			}
+			return "pending: ManifestWork not applied"
+		}
+	}
+	if len(mw.Status.Conditions) == 0 {
+		return "pending: ManifestWork not applied"
+	}
+	return "pending: waiting for ClusterShutdown status"
+}

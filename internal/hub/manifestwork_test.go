@@ -18,6 +18,7 @@ package hub
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	workv1 "open-cluster-management.io/api/work/v1"
@@ -88,5 +89,38 @@ func TestPhaseFromFeedback(t *testing.T) {
 	// No feedback yet -> empty.
 	if got := phaseFromFeedback(&workv1.ManifestWork{}); got != "" {
 		t.Fatalf("phaseFromFeedback (empty) = %q, want \"\"", got)
+	}
+}
+
+func TestClusterStatusFromManifestWorkNotApplied(t *testing.T) {
+	phase, message, backupRef := clusterStatusFromManifestWork(&workv1.ManifestWork{}, nil)
+	if phase != "" {
+		t.Fatalf("phase = %q, want empty while ManifestWork has no spoke feedback", phase)
+	}
+	if backupRef != "" {
+		t.Fatalf("backupRef = %q, want empty", backupRef)
+	}
+	if !strings.Contains(message, "ManifestWork not applied") {
+		t.Fatalf("message = %q, want it to explain ManifestWork is not applied", message)
+	}
+}
+
+func TestClusterStatusFromManifestWorkUsesFeedback(t *testing.T) {
+	complete := "Complete"
+	msg := "Dry run complete"
+	ref := "shutdown-fs-1"
+	mw := &workv1.ManifestWork{}
+	mw.Status.ResourceStatus.Manifests = []workv1.ManifestCondition{{
+		StatusFeedbacks: workv1.StatusFeedbackResult{
+			Values: []workv1.FeedbackValue{
+				{Name: "phase", Value: workv1.FieldValue{Type: workv1.String, String: &complete}},
+				{Name: "message", Value: workv1.FieldValue{Type: workv1.String, String: &msg}},
+				{Name: "backupRef", Value: workv1.FieldValue{Type: workv1.String, String: &ref}},
+			},
+		},
+	}}
+	phase, message, backupRef := clusterStatusFromManifestWork(mw, nil)
+	if phase != "Complete" || message != msg || backupRef != ref {
+		t.Fatalf("got phase=%q message=%q backupRef=%q", phase, message, backupRef)
 	}
 }

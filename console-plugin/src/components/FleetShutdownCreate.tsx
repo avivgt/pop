@@ -1,5 +1,5 @@
 import { POP_NAMESPACE } from '../constants';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   PageSection,
   Title,
@@ -14,20 +14,33 @@ import {
   ActionGroup,
   FormSelect,
   FormSelectOption,
+  FormHelperText,
+  HelperText,
+  HelperTextItem,
   Spinner,
 } from '@patternfly/react-core';
 import {
   useK8sWatchResource,
   k8sCreate,
 } from '@openshift-console/dynamic-plugin-sdk';
-import { FleetShutdownModel, PlacementModel } from '../models';
-import { PlacementResource } from '../types';
+import { ClusterLifecycleConfigModel, FleetShutdownModel, PlacementModel } from '../models';
+import { ClusterLifecycleConfigResource, PlacementResource } from '../types';
+import {
+  boundPvcNames,
+  pickDefaultPvcSelection,
+  resolveSelectedPvcName,
+  pvcSelectLabel,
+  PvcLike,
+  EXTERNAL_PVC_VALUE,
+} from '../utils';
 
 const NAMESPACE = POP_NAMESPACE;
 
 const FleetShutdownCreate: React.FC = () => {
   const [placementRef, setPlacementRef] = useState('');
-  const [pvcName, setPvcName] = useState('etcd-backup');
+  const [pvcSelection, setPvcSelection] = useState('');
+  const [externalPvcName, setExternalPvcName] = useState('');
+  const [pvcTouched, setPvcTouched] = useState(false);
   const [reason, setReason] = useState('');
   const [dryRun, setDryRun] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -44,9 +57,45 @@ const FleetShutdownCreate: React.FC = () => {
     namespaced: true,
   });
 
+  const [pvcs, pvcsLoaded] = useK8sWatchResource<PvcLike[]>({
+    groupVersionKind: { version: 'v1', kind: 'PersistentVolumeClaim' },
+    namespace: NAMESPACE,
+    isList: true,
+    namespaced: true,
+  });
+
+  const [config] = useK8sWatchResource<ClusterLifecycleConfigResource>({
+    groupVersionKind: {
+      group: ClusterLifecycleConfigModel.apiGroup,
+      version: ClusterLifecycleConfigModel.apiVersion,
+      kind: ClusterLifecycleConfigModel.kind,
+    },
+    namespace: NAMESPACE,
+    name: 'default',
+    namespaced: true,
+  });
+
+  const configuredPvc = config?.spec?.backup?.storage?.pvcName;
+  const boundNames = React.useMemo(() => boundPvcNames(pvcs), [pvcs]);
+
+  const pvcName = resolveSelectedPvcName(pvcSelection, externalPvcName);
+
+  useEffect(() => {
+    if (!pvcsLoaded || pvcTouched) {
+      return;
+    }
+    const next = pickDefaultPvcSelection(boundNames, configuredPvc);
+    if (next.selection !== pvcSelection) {
+      setPvcSelection(next.selection);
+    }
+    if (next.selection === EXTERNAL_PVC_VALUE && next.externalName !== externalPvcName) {
+      setExternalPvcName(next.externalName);
+    }
+  }, [pvcsLoaded, pvcTouched, boundNames, configuredPvc, pvcSelection, externalPvcName]);
+
   const handleSubmit = async () => {
     if (!placementRef || !pvcName) {
-      setError('Placement and PVC Name are required.');
+      setError('Placement and a backup PVC name are required.');
       return;
     }
     setCreating(true);
@@ -118,12 +167,63 @@ const FleetShutdownCreate: React.FC = () => {
                   </FormSelect>
                 )}
               </FormGroup>
-              <FormGroup label="PVC Name" isRequired fieldId="pvc-name">
-                <TextInput
-                  id="pvc-name"
-                  value={pvcName}
-                  onChange={(_event, value) => setPvcName(value)}
-                />
+              <FormGroup label="Backup PVC" isRequired fieldId="pvc-name">
+                {!pvcsLoaded ? (
+                  <Spinner size="md" />
+                ) : (
+                  <FormSelect
+                    id="pvc-name"
+                    value={pvcSelection}
+                    onChange={(_event, value) => {
+                      setPvcTouched(true);
+                      setPvcSelection(value);
+                    }}
+                  >
+                    <FormSelectOption value="" label="Select a PVC..." isDisabled />
+                    {(pvcs || [])
+                      .slice()
+                      .sort((a, b) =>
+                        (a.metadata?.name || '').localeCompare(b.metadata?.name || ''),
+                      )
+                      .map((pvc) => {
+                        const name = pvc.metadata?.name || '';
+                        const bound = pvc.status?.phase === 'Bound';
+                        return (
+                          <FormSelectOption
+                            key={name}
+                            value={name}
+                            label={`${pvcSelectLabel(pvc, configuredPvc)} (this hub)`}
+                            isDisabled={!bound}
+                          />
+                        );
+                      })}
+                    <FormSelectOption
+                      value={EXTERNAL_PVC_VALUE}
+                      label="External PVC (on selected clusters)..."
+                    />
+                  </FormSelect>
+                )}
+                {pvcSelection === EXTERNAL_PVC_VALUE && (
+                  <TextInput
+                    id="external-pvc-name"
+                    value={externalPvcName}
+                    onChange={(_event, value) => {
+                      setPvcTouched(true);
+                      setExternalPvcName(value);
+                    }}
+                    placeholder="PVC name in pop-system on each selected cluster"
+                    style={{ marginTop: 8 }}
+                  />
+                )}
+                <FormHelperText>
+                  <HelperText>
+                    <HelperTextItem>
+                      This name is applied on each selected cluster. Hub PVCs are listed for
+                      convenience; choose External PVC when the volume lives only on the
+                      managed clusters.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
               </FormGroup>
               <FormGroup label="Reason" fieldId="reason">
                 <TextInput

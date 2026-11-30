@@ -1,4 +1,16 @@
-import { phaseToColor, phaseToIcon, formatTimestamp, formatAbsoluteTimestamp } from './utils';
+import {
+  phaseToColor,
+  phaseToIcon,
+  formatTimestamp,
+  formatAbsoluteTimestamp,
+  boundPvcNames,
+  pickDefaultPvcName,
+  pickDefaultPvcSelection,
+  resolveSelectedPvcName,
+  pvcSelectLabel,
+  PvcLike,
+  EXTERNAL_PVC_VALUE,
+} from './utils';
 
 describe('phaseToColor', () => {
   it('returns green for completed phases', () => {
@@ -94,6 +106,105 @@ describe('formatTimestamp', () => {
   it('returns singular form for 1 unit', () => {
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
     expect(formatTimestamp(oneHourAgo)).toBe('1 hour ago');
+  });
+});
+
+describe('boundPvcNames', () => {
+  const pvc = (name: string, phase: string): PvcLike => ({
+    metadata: { name },
+    status: { phase },
+  });
+
+  it('returns only Bound PVC names, sorted', () => {
+    expect(
+      boundPvcNames([
+        pvc('etcd-backup', 'Bound'),
+        pvc('pending-one', 'Pending'),
+        pvc('etcd-backup-storage', 'Bound'),
+      ]),
+    ).toEqual(['etcd-backup', 'etcd-backup-storage']);
+  });
+
+  it('returns an empty list when there are no Bound PVCs', () => {
+    expect(boundPvcNames([pvc('pending-one', 'Pending')])).toEqual([]);
+    expect(boundPvcNames(undefined)).toEqual([]);
+  });
+});
+
+describe('pickDefaultPvcName', () => {
+  it('prefers the configured cluster backup PVC when it is Bound', () => {
+    expect(
+      pickDefaultPvcName(['etcd-backup', 'etcd-backup-storage'], 'etcd-backup-storage'),
+    ).toBe('etcd-backup-storage');
+  });
+
+  it('falls back to the first Bound PVC when the configured name is missing', () => {
+    expect(pickDefaultPvcName(['etcd-backup', 'other'], 'etcd-backup-storage')).toBe(
+      'etcd-backup',
+    );
+  });
+
+  it('returns empty when nothing is Bound', () => {
+    expect(pickDefaultPvcName([], 'etcd-backup-storage')).toBe('');
+  });
+});
+
+describe('pickDefaultPvcSelection', () => {
+  it('selects a Bound hub PVC when one is available', () => {
+    expect(pickDefaultPvcSelection(['etcd-backup-storage'], 'etcd-backup-storage')).toEqual({
+      selection: 'etcd-backup-storage',
+      externalName: '',
+    });
+  });
+
+  it('uses External when the configured PVC is not on this hub', () => {
+    expect(pickDefaultPvcSelection([], 'spoke-etcd-backup')).toEqual({
+      selection: EXTERNAL_PVC_VALUE,
+      externalName: 'spoke-etcd-backup',
+    });
+  });
+
+  it('uses External with an empty name when nothing is known', () => {
+    expect(pickDefaultPvcSelection([], undefined)).toEqual({
+      selection: EXTERNAL_PVC_VALUE,
+      externalName: '',
+    });
+  });
+});
+
+describe('resolveSelectedPvcName', () => {
+  it('returns the hub PVC name for a local selection', () => {
+    expect(resolveSelectedPvcName('etcd-backup-storage', 'ignored')).toBe('etcd-backup-storage');
+  });
+
+  it('returns the typed name for External', () => {
+    expect(resolveSelectedPvcName(EXTERNAL_PVC_VALUE, '  spoke-etcd-backup  ')).toBe(
+      'spoke-etcd-backup',
+    );
+  });
+
+  it('returns empty when External is selected with no name', () => {
+    expect(resolveSelectedPvcName(EXTERNAL_PVC_VALUE, '   ')).toBe('');
+  });
+});
+
+describe('pvcSelectLabel', () => {
+  it('shows phase, size, and marks the configured cluster backup PVC', () => {
+    const pvc: PvcLike = {
+      metadata: { name: 'etcd-backup-storage' },
+      status: { phase: 'Bound', capacity: { storage: '10Gi' } },
+    };
+    expect(pvcSelectLabel(pvc, 'etcd-backup-storage')).toBe(
+      'etcd-backup-storage · Bound · 10Gi · cluster backup',
+    );
+  });
+
+  it('does not mark a non-configured PVC', () => {
+    const pvc: PvcLike = {
+      metadata: { name: 'etcd-backup' },
+      status: { phase: 'Bound', capacity: { storage: '15Gi' } },
+    };
+    expect(pvcSelectLabel(pvc, 'etcd-backup-storage')).toBe('etcd-backup · Bound · 15Gi');
   });
 });
 
